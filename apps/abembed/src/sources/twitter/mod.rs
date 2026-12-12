@@ -66,7 +66,11 @@ pub fn get_router() -> Router<Env> {
         .route("/twitter/{username}/status/{id}", get(media))
         .route(
             "/twitter/{username}/status/{id}/photo/{index}",
-            get(media_photo),
+            get(indexed_media),
+        )
+        .route(
+            "/twitter/{username}/status/{id}/video/{index}",
+            get(indexed_media),
         )
         .route(
             "/twitter/{username}/status/{id}/{language}",
@@ -107,9 +111,9 @@ async fn media(
 }
 
 #[worker::send]
-async fn media_photo(
+async fn indexed_media(
     State(env): State<Env>,
-    // we dont have special handling for /photo/<index> routes
+    // we dont have special handling for /photo/<index> and /video/<index> routes
     Path((username, id, _)): Path<(String, String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {

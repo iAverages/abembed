@@ -908,6 +908,32 @@
                 }
             }
         },
+        "/twitter/{username}/status/{id}/video/{index}": {
+            "get": {
+                "tags": ["twitter"],
+                "summary": "Embed for an X/Twitter status, from a link to one of its videos",
+                "description": "The whole status is embedded, whichever video the link is for.",
+                "parameters": [
+                    { "$ref": "#/components/parameters/TwitterUsername" },
+                    { "$ref": "#/components/parameters/TwitterId" },
+                    {
+                        "name": "index",
+                        "in": "path",
+                        "required": true,
+                        "description": "Position of the video in the x.com link, ignored",
+                        "schema": { "type": "string" },
+                        "example": "1"
+                    }
+                ],
+                "responses": {
+                    "200": { "$ref": "#/components/responses/DiscordEmbed" },
+                    "302": { "$ref": "#/components/responses/Redirect" },
+                    "400": { "$ref": "#/components/responses/JsonError" },
+                    "404": { "$ref": "#/components/responses/JsonError" },
+                    "502": { "$ref": "#/components/responses/JsonError" }
+                }
+            }
+        },
         "/twitter/{username}/status/{id}/{language}": {
             "get": {
                 "tags": ["twitter"],
