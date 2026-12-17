@@ -82,23 +82,15 @@ impl FacebookSource {
             })
             .collect();
 
-        let video_id = video_id
-            .or_else(|| {
-                attachments
-                    .iter()
-                    .flat_map(|attachment| objects(attachment))
-                    .find(|map| map.get("__typename").and_then(Value::as_str) == Some("Video"))
-                    .and_then(|map| map.get("id")?.as_str().map(str::to_string))
-            })
-            .or_else(|| {
-                html.contains(VIDEO_ROUTE_MARKER)
-                    .then(|| Some(VIDEO_ID_PARAM.captures(html)?[1].to_string()))
-                    .flatten()
-            });
+        let video_id = video_id.or_else(|| {
+            html.contains(VIDEO_ROUTE_MARKER)
+                .then(|| Some(VIDEO_ID_PARAM.captures(html)?[1].to_string()))
+                .flatten()
+        });
 
         let media = match &video_id {
             Some(video_id) => vec![video(html, video_id)?],
-            None => photos(&attachments)?,
+            None => attachment_media(html, &attachments)?,
         };
 
         let description = meta.get("og:description").cloned().or_else(|| {
@@ -155,16 +147,7 @@ impl FacebookSource {
             .map(|list| list.iter().collect())
             .unwrap_or_default();
 
-        let video_id = attachments
-            .iter()
-            .flat_map(|attachment| objects(attachment))
-            .find(|map| map.get("__typename").and_then(Value::as_str) == Some("Video"))
-            .and_then(|map| map.get("id")?.as_str());
-
-        let media = match video_id {
-            Some(video_id) => vec![video(html, video_id)?],
-            None => photos(&attachments)?,
-        };
+        let media = attachment_media(html, &attachments)?;
 
         let author = card["actors"][0]["id"].as_str().map(|id| author(html, id));
         let stats = Stats {
@@ -256,33 +239,37 @@ fn find_key<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     objects(value).find_map(|map| map.get(key).filter(|child| child.is_object()))
 }
 
-fn photos(attachments: &[&Value]) -> Result<Vec<Media>, HttpError> {
-    let mut photos: Vec<(&str, &str)> = Vec::new();
+// photos and videos in post order, a post can mix both
+fn attachment_media(html: &str, attachments: &[&Value]) -> Result<Vec<Media>, HttpError> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut media = Vec::new();
     for map in attachments
         .iter()
         .flat_map(|attachment| objects(attachment))
     {
-        if map.get("__typename").and_then(Value::as_str) != Some("Photo") {
+        let id = map.get("id").and_then(Value::as_str).unwrap_or_default();
+        if seen.contains(&id) {
             continue;
         }
-        let id = map.get("id").and_then(Value::as_str).unwrap_or_default();
-
-        let url = ["viewer_image", "photo_image", "image"]
-            .iter()
-            .find_map(|key| map.get(*key)?["uri"].as_str());
-        if let Some(url) = url.filter(|_| !photos.iter().any(|(seen, _)| *seen == id)) {
-            photos.push((id, url));
+        match map.get("__typename").and_then(Value::as_str) {
+            Some("Video") => media.push(video(html, id)?),
+            Some("Photo") => {
+                let Some(url) = ["viewer_image", "photo_image", "image"]
+                    .iter()
+                    .find_map(|key| map.get(*key)?["uri"].as_str())
+                else {
+                    continue;
+                };
+                media.push(cdn_url(url).map(image).ok_or_else(not_cdn)?);
+            }
+            _ => continue,
         }
+        seen.push(id);
     }
-    if photos.is_empty() {
+    if media.is_empty() {
         return Err(bad_gateway("Facebook page did not include any media"));
     }
-
-    photos
-        .into_iter()
-        .map(|(_, url)| cdn_url(url).map(image))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(not_cdn)
+    Ok(media)
 }
 
 fn relay_blobs(html: &str) -> impl Iterator<Item = &str> {
@@ -599,6 +586,39 @@ mod tests {
             assert_eq!(embed.description.as_deref(), Some("Facebook post"));
             assert_eq!(embed.created_at, Some(1_787_633_246));
         }
+    }
+
+    #[test]
+    fn extracts_mixed_photo_and_video_posts_in_order() {
+        let video = relay(json!({ "video": {
+            "id": VIDEO_ID,
+            "videoDeliveryLegacyFields": { "browser_native_hd_url": VIDEO_URL },
+        } }));
+        let node = relay(json!({ "node_v2": { "attachments": [{
+            "media": { "__typename": "Photo", "id": "1" },
+            "styles": { "attachment": { "all_subattachments": { "nodes": [
+                { "media": photo("1", IMAGE_ONE) },
+                { "media": { "__typename": "Video", "id": VIDEO_ID } },
+                { "media": photo("2", IMAGE_TWO) },
+            ] } } },
+        }] } }));
+        let html = format!("<html><body>{node}{video}</body></html>");
+
+        let embed = post().embed_from_html(&html).unwrap();
+        let media: Vec<(&str, MediaKind)> = embed
+            .media
+            .iter()
+            .map(|media| (media.url.as_str(), media.kind))
+            .collect();
+
+        assert_eq!(
+            media,
+            [
+                (IMAGE_ONE, MediaKind::Image),
+                (VIDEO_URL, MediaKind::Video),
+                (IMAGE_TWO, MediaKind::Image),
+            ]
+        );
     }
 
     #[test]
