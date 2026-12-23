@@ -128,6 +128,8 @@ pub fn graphql_status() -> Value {
                 "full_text": "@butchtimoris Four what? &gt;:3 https://t.co/photo",
                 "display_text_range": [14, 31],
                 "lang": "en",
+                "in_reply_to_screen_name": "butchtimoris",
+                "in_reply_to_status_id_str": PARENT_ID,
                 "favorite_count": 12,
                 "reply_count": 3,
                 "retweet_count": 4,

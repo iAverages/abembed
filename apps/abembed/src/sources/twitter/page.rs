@@ -77,12 +77,23 @@ pub(super) fn related_posts(tweet: &Value) -> (Option<EmbedPost>, Option<EmbedPo
     (reply_to, post_from_tweet(&tweet["quoted_tweet"]))
 }
 
-pub(super) fn post_from_graphql(result: &Value) -> Option<EmbedPost> {
-    let tweet = if result["__typename"] == "TweetWithVisibilityResults" {
+fn graphql_tweet(result: &Value) -> &Value {
+    if result["__typename"] == "TweetWithVisibilityResults" {
         &result["tweet"]
     } else {
         result
-    };
+    }
+}
+
+pub(super) fn parent_source(result: &Value) -> Option<TwitterSource> {
+    let legacy = &graphql_tweet(result)["legacy"];
+    let username = non_empty_str(&legacy["in_reply_to_screen_name"])?;
+    let id = non_empty_str(&legacy["in_reply_to_status_id_str"])?;
+    TwitterSource::new(username, id, None).ok()
+}
+
+pub(super) fn post_from_graphql(result: &Value) -> Option<EmbedPost> {
+    let tweet = graphql_tweet(result);
     let legacy = &tweet["legacy"];
     let id = non_empty_str(&legacy["id_str"]).or_else(|| non_empty_str(&tweet["rest_id"]))?;
     let user = &tweet["core"]["user_results"]["result"];
@@ -305,7 +316,7 @@ pub(super) fn non_empty_str(value: &Value) -> Option<&str> {
 mod tests {
     use super::super::fixtures::*;
     use super::*;
-    use crate::sources::author_name;
+    use crate::sources::{author_name, Source};
     use axum::http::StatusCode;
     use serde_json::json;
 
@@ -419,6 +430,15 @@ mod tests {
         assert_eq!(quote.description.as_deref(), Some("A long note"));
         assert_eq!(quote.media[0].url, HIGH_VIDEO_URL);
         assert!(post_from_graphql(&json!({ "__typename": "TweetTombstone" })).is_none());
+    }
+
+    #[test]
+    fn finds_the_parent_of_graphql_replies() {
+        let parent = parent_source(&graphql_status()).unwrap();
+        assert_eq!(parent.source_url(), status_url("butchtimoris", PARENT_ID));
+        assert!(
+            parent_source(&graphql_status()["tweet"]["quoted_status_result"]["result"]).is_none()
+        );
     }
 
     #[test]

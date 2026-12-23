@@ -18,7 +18,8 @@ use axum::{
     Router,
 };
 use page::{
-    card_media, card_vmap_url, post_from_graphql, post_from_tweet, related_posts, text_from_page,
+    card_media, card_vmap_url, parent_source, post_from_graphql, post_from_tweet, related_posts,
+    text_from_page,
 };
 use serde_json::{json, Value};
 use std::{f64::consts::PI, iter, ops::RangeInclusive};
@@ -43,7 +44,7 @@ const STATUS_FIELD_TOGGLES: &str = r#"{"withArticleRichContentState":true,"withA
 // the syndication api cuts note tweets off around here
 const NOTE_TWEET_LENGTH: usize = 270;
 
-// accounts fetch what syndication won't serve and translate, see `account_post` and `translate`
+// accounts fetch what syndication won't serve and translate, see `account_entries` and `translate`
 pub const ACCOUNT_FIELDS: AccountFields = AccountFields {
     account_id_cookie: "twid",
     required_cookies: &["auth_token", "ct0"],
@@ -368,8 +369,8 @@ impl TwitterSource {
             .ok_or_else(|| bad_gateway(format!("Guest status lookup returned {}", response.status)))
     }
 
-    async fn account_post(&self, env: &Env, providers: &Providers) -> Option<EmbedPost> {
-        let result = with_account(
+    async fn account_status(&self, env: &Env, providers: &Providers) -> Option<Value> {
+        with_account(
             env,
             providers,
             "twitter",
@@ -384,8 +385,36 @@ impl TwitterSource {
             None,
             classify_status,
         )
-        .await?;
-        post_from_graphql(&result)
+        .await
+    }
+
+    async fn account_entries(
+        &self,
+        env: &Env,
+        providers: &Providers,
+    ) -> Option<(EmbedPost, Option<EmbedPost>, Option<EmbedPost>)> {
+        let status = self.account_status(env, providers).await?;
+        let mut post = post_from_graphql(&status)?;
+        let quote = post.quote.take().map(|quote| *quote);
+        let reply_to = match parent_source(&status) {
+            Some(parent) => parent.parent_post(env, providers).await,
+            None => None,
+        };
+        Some((post, reply_to, quote))
+    }
+
+    async fn parent_post(&self, env: &Env, providers: &Providers) -> Option<EmbedPost> {
+        let mut post = match self.guest_post(providers).await {
+            Ok(post) => post,
+            Err(HttpError(_, message)) => {
+                warn(
+                    &json!({ "event": "guest_status", "platform": "twitter", "id": self.id, "error": message }),
+                );
+                post_from_graphql(&self.account_status(env, providers).await?)?
+            }
+        };
+        post.quote = None;
+        Some(post)
     }
 }
 
@@ -433,11 +462,10 @@ impl Source for TwitterSource {
         let (mut post, mut reply_to, mut quote) = match self.syndication_entries(providers).await {
             Ok(entries) => entries,
             // syndication hides gated statuses, an account still sees them
-            Err(error) => match self.account_post(env, providers).await {
-                Some(mut post) => {
+            Err(error) => match self.account_entries(env, providers).await {
+                Some(entries) => {
                     providers.account_resolved(Self::PLATFORM, &self.id);
-                    let quote = post.quote.take().map(|quote| *quote);
-                    (post, None, quote)
+                    entries
                 }
                 None => return Err(error),
             },
