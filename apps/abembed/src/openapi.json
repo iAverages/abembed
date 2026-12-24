@@ -667,6 +667,7 @@
                     { "$ref": "#/components/parameters/Index" }
                 ],
                 "responses": {
+                    "301": { "$ref": "#/components/responses/GifRedirect" },
                     "302": { "$ref": "#/components/responses/Redirect" },
                     "400": { "$ref": "#/components/responses/JsonError" },
                     "404": { "$ref": "#/components/responses/JsonError" },
@@ -685,6 +686,7 @@
                     { "$ref": "#/components/parameters/Index" }
                 ],
                 "responses": {
+                    "301": { "$ref": "#/components/responses/GifRedirect" },
                     "302": { "$ref": "#/components/responses/Redirect" },
                     "400": { "$ref": "#/components/responses/JsonError" },
                     "404": { "$ref": "#/components/responses/JsonError" },
@@ -963,6 +965,7 @@
                     { "$ref": "#/components/parameters/Index" }
                 ],
                 "responses": {
+                    "301": { "$ref": "#/components/responses/GifRedirect" },
                     "302": { "$ref": "#/components/responses/Redirect" },
                     "400": { "$ref": "#/components/responses/JsonError" },
                     "404": { "$ref": "#/components/responses/JsonError" },
@@ -1230,6 +1233,14 @@
             },
             "RepositoryRedirect": {
                 "description": "Redirect to the abembed repository",
+                "headers": {
+                    "Location": {
+                        "schema": { "type": "string", "format": "uri" }
+                    }
+                }
+            },
+            "GifRedirect": {
+                "description": "Permanent redirect to an animated gif on the gif service",
                 "headers": {
                     "Location": {
                         "schema": { "type": "string", "format": "uri" }

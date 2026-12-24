@@ -260,7 +260,21 @@ pub async fn media(env: &Env, source: &impl Source, file: &str) -> Result<Respon
     let post = load_post(env, source).await?;
     let media = post.all_media().nth(index).ok_or_else(not_found)?;
 
-    Ok(redirect(&media.url))
+    Ok(media_redirect(&media.url))
+}
+
+fn media_redirect(url: &str) -> Response {
+    if !url.starts_with(GIF_SERVICE_URL) {
+        return redirect(url);
+    }
+    (
+        StatusCode::MOVED_PERMANENTLY,
+        [
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+            (header::LOCATION, url),
+        ],
+    )
+        .into_response()
 }
 
 pub async fn avatar(env: &Env, source: &impl Source, index: usize) -> Result<Response, HttpError> {
@@ -1041,6 +1055,20 @@ mod tests {
             media_base(hosts, "instagram", &host("abembed.com")),
             "https://abembed.com/instagram"
         );
+    }
+
+    #[test]
+    fn only_gif_service_media_redirects_permanently() {
+        let gif = media_redirect("https://gif.abembed.com/tweet_video/one.webp");
+        let image = media_redirect("https://cdn.example.com/one.jpg");
+
+        assert_eq!(gif.status(), StatusCode::MOVED_PERMANENTLY);
+        assert_eq!(
+            gif.headers()[header::CACHE_CONTROL],
+            "public, max-age=86400"
+        );
+        assert_eq!(image.status(), StatusCode::FOUND);
+        assert_eq!(image.headers()[header::CACHE_CONTROL], "no-store");
     }
 
     #[test]
