@@ -6,7 +6,7 @@ mod translate;
 use super::{
     bad_gateway, bad_request,
     html::{icon, Site},
-    json_response, load_post, media_base, media_file, post_json, warn, ComponentQuery, EmbedPost,
+    json_response, load_post, media_base, media_link, post_json, warn, ComponentQuery, EmbedPost,
     HttpError, Media, ProviderResponse, Providers, Source, REGIONS,
 };
 use crate::accounts::{with_account, AccountFields, Attempt};
@@ -251,7 +251,7 @@ impl TwitterSource {
         let mut entry_json = |entry: &EmbedPost| {
             let mut json = post_json(
                 entry,
-                |media| self.media_url(base, &media_file(post, offset + media)),
+                |media| media_link(self, post, base, offset + media),
                 &self.entry_avatar_url(base, index),
             );
             json["translation"] = json!(entry.translation);
@@ -843,6 +843,18 @@ mod tests {
 
         assert_eq!(post.stats.unwrap().views, Some(1200));
         assert_eq!(quote.stats.unwrap().views, None);
+    }
+
+    #[test]
+    fn links_gifs_straight_to_the_gif_service() {
+        let mut post = reply_with_quote_post();
+        post.media[0].url = GIF_URL.to_string();
+
+        assert_eq!(media_link(&source(), &post, BASE, 0), GIF_URL);
+        assert_eq!(
+            media_link(&source(), &post, BASE, 1),
+            format!("{BASE}/EliasLou_st/status/{STATUS_ID}/media/1")
+        );
     }
 
     #[test]

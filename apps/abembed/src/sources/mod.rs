@@ -7,7 +7,8 @@ pub mod twitter;
 
 use crate::analytics::Event;
 use axum::{
-    http::{header, HeaderMap, StatusCode},
+    body::Body,
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
 use common::{consumer, header_str, is_browser_navigation, EventName};
@@ -115,12 +116,25 @@ pub fn gallery_html<S: Source + ?Sized>(source: &S, post: &EmbedPost, base: &str
     discord_image_post_html(
         &S::SITE,
         post,
-        |index| source.media_url(base, &media_file(post, index)),
+        |index| media_link(source, post, base, index),
         |index| source.entry_avatar_url(base, index),
     )
 }
 
-pub fn media_file(post: &EmbedPost, index: usize) -> String {
+// gif service media is linked directly, the rest goes through the source's media route
+pub fn media_link<S: Source + ?Sized>(
+    source: &S,
+    post: &EmbedPost,
+    base: &str,
+    index: usize,
+) -> String {
+    match post.all_media().nth(index) {
+        Some(media) if media.url.starts_with(GIF_SERVICE_URL) => media.url.clone(),
+        _ => source.media_url(base, &media_file(post, index)),
+    }
+}
+
+fn media_file(post: &EmbedPost, index: usize) -> String {
     let extension = post.all_media().nth(index).and_then(|media| {
         let url = Url::parse(&media.url).ok()?;
         [".gif", ".webp"]
@@ -260,21 +274,39 @@ pub async fn media(env: &Env, source: &impl Source, file: &str) -> Result<Respon
     let post = load_post(env, source).await?;
     let media = post.all_media().nth(index).ok_or_else(not_found)?;
 
-    Ok(media_redirect(&media.url))
+    if media.url.starts_with(GIF_SERVICE_URL) {
+        return gif_proxy(&media.url).await;
+    }
+    Ok(redirect(&media.url))
 }
 
-fn media_redirect(url: &str) -> Response {
-    if !url.starts_with(GIF_SERVICE_URL) {
-        return redirect(url);
+async fn gif_proxy(url: &str) -> Result<Response, HttpError> {
+    let failed = |error: worker::Error| bad_gateway(format!("Failed to fetch {url}: {error}"));
+    let request = worker::Request::new(url, Method::Get).map_err(failed)?;
+    let response = Fetch::Request(request)
+        .send()
+        .await
+        .and_then(HttpResponse::try_from)
+        .map_err(failed)?;
+
+    if !response.status().is_success() {
+        return Err(bad_gateway(format!("{url} returned {}", response.status())));
     }
-    (
-        StatusCode::MOVED_PERMANENTLY,
-        [
-            (header::CACHE_CONTROL, "public, max-age=86400"),
-            (header::LOCATION, url),
-        ],
-    )
-        .into_response()
+
+    let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
+    let mut proxied = Response::new(Body::new(response.into_body()));
+    proxied.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=86400"),
+    );
+
+    if let Some(content_type) = content_type {
+        proxied
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, content_type);
+    }
+
+    Ok(proxied)
 }
 
 pub async fn avatar(env: &Env, source: &impl Source, index: usize) -> Result<Response, HttpError> {
@@ -303,7 +335,7 @@ pub async fn api<S: Source>(
         }
         let post = post_json(
             post,
-            |index| source.media_url(base, &media_file(post, index)),
+            |index| media_link(source, post, base, index),
             &source.avatar_url(base),
         );
 
@@ -334,7 +366,7 @@ pub async fn component<S: Source>(
                 .media_limit
                 .unwrap_or(MEDIA_GALLERY_ITEM_LIMIT)
                 .min(MESSAGE_MEDIA_LIMIT),
-            |index| source.media_url(base, &media_file(post, index)),
+            |index| media_link(source, post, base, index),
             |index| source.entry_avatar_url(base, index),
         );
 
@@ -1055,20 +1087,6 @@ mod tests {
             media_base(hosts, "instagram", &host("abembed.com")),
             "https://abembed.com/instagram"
         );
-    }
-
-    #[test]
-    fn only_gif_service_media_redirects_permanently() {
-        let gif = media_redirect("https://gif.abembed.com/tweet_video/one.webp");
-        let image = media_redirect("https://cdn.example.com/one.jpg");
-
-        assert_eq!(gif.status(), StatusCode::MOVED_PERMANENTLY);
-        assert_eq!(
-            gif.headers()[header::CACHE_CONTROL],
-            "public, max-age=86400"
-        );
-        assert_eq!(image.status(), StatusCode::FOUND);
-        assert_eq!(image.headers()[header::CACHE_CONTROL], "no-store");
     }
 
     #[test]

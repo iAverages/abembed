@@ -667,7 +667,7 @@
                     { "$ref": "#/components/parameters/Index" }
                 ],
                 "responses": {
-                    "301": { "$ref": "#/components/responses/GifRedirect" },
+                    "200": { "$ref": "#/components/responses/Gif" },
                     "302": { "$ref": "#/components/responses/Redirect" },
                     "400": { "$ref": "#/components/responses/JsonError" },
                     "404": { "$ref": "#/components/responses/JsonError" },
@@ -686,7 +686,7 @@
                     { "$ref": "#/components/parameters/Index" }
                 ],
                 "responses": {
-                    "301": { "$ref": "#/components/responses/GifRedirect" },
+                    "200": { "$ref": "#/components/responses/Gif" },
                     "302": { "$ref": "#/components/responses/Redirect" },
                     "400": { "$ref": "#/components/responses/JsonError" },
                     "404": { "$ref": "#/components/responses/JsonError" },
@@ -965,7 +965,7 @@
                     { "$ref": "#/components/parameters/Index" }
                 ],
                 "responses": {
-                    "301": { "$ref": "#/components/responses/GifRedirect" },
+                    "200": { "$ref": "#/components/responses/Gif" },
                     "302": { "$ref": "#/components/responses/Redirect" },
                     "400": { "$ref": "#/components/responses/JsonError" },
                     "404": { "$ref": "#/components/responses/JsonError" },
@@ -1239,12 +1239,11 @@
                     }
                 }
             },
-            "GifRedirect": {
-                "description": "Permanent redirect to an animated gif on the gif service",
-                "headers": {
-                    "Location": {
-                        "schema": { "type": "string", "format": "uri" }
-                    }
+            "Gif": {
+                "description": "An animated gif, proxied from the gif service",
+                "content": {
+                    "image/webp": { "schema": { "type": "string", "format": "binary" } },
+                    "image/gif": { "schema": { "type": "string", "format": "binary" } }
                 }
             },
             "Redirect": {
